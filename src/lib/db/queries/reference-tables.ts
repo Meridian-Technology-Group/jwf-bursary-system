@@ -304,6 +304,22 @@ export async function getAllReasonCodes(tx: Tx): Promise<ReasonCodeRow[]> {
 
 // ─── Close Reasons ────────────────────────────────────────────────────────────
 
+export interface PostcodeAreaSettingsRow {
+  id: string;
+  district: string;
+  area: string;
+}
+
+/** All postcode districts, in natural order (CR0, CR2 … KT2, KT10). */
+export async function getAllPostcodeAreas(tx: Tx): Promise<PostcodeAreaSettingsRow[]> {
+  const rows = await tx.postcodeArea.findMany({
+    select: { id: true, district: true, area: true },
+  });
+  return rows.sort((a, b) =>
+    a.district.localeCompare(b.district, "en", { numeric: true })
+  );
+}
+
 export interface CloseReasonRow {
   id: string;
   label: string;
