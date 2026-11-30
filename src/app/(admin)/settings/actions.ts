@@ -21,6 +21,7 @@ import { DEFAULT_CUSTOM_TEMPLATE_MERGE_FIELDS } from "@/lib/email/template-defau
 import { validateBandSet, type ValidatableBand } from "@/lib/settings/band-set-validation";
 import { isDuplicateEffectiveFrom } from "@/lib/settings/reference-versioning";
 import { planGapRanks } from "@/lib/reason-codes/gap-rank";
+import { normalisePostcodeDistrict } from "@/lib/assessment/postcode-area";
 import { SAMPLE_KEYS, SAMPLE_SCHEMAS, type SampleKey } from "@/lib/dashboard/sample-data";
 import type { School, EmailTemplateType, NotionalCostType, DebtSavingsContext } from "@prisma/client";
 import { NotionalCostType as NotionalCostTypeEnum } from "@prisma/client";
@@ -382,6 +383,76 @@ export async function upsertCloseReasonAction(
       return { success: false, error: "A close reason with that label already exists." };
     }
     return { success: false, error: "Failed to save close reason." };
+  }
+}
+
+// ─── Postcode Areas (CH-43 follow-up, 30 Nov 2026) ───────────────────────────
+
+/** A UK outward code: SM4, CR0, KT10, SW1V, W14, E1W … */
+const OUTWARD_CODE = /^[A-Z]{1,2}\d[A-Z\d]?$/;
+
+/**
+ * Adds a postcode district → area name, or edits one (by id). The assessment
+ * looks the area up at read time, so a new row immediately replaces "OTHER" on
+ * every assessment already holding that district.
+ */
+export async function upsertPostcodeAreaAction(
+  formData: FormData
+): Promise<SettingsActionResult> {
+  try {
+    const user = await requireRole([Role.ADMIN]);
+
+    const id = (formData.get("id") as string) || null;
+    const district = normalisePostcodeDistrict(formData.get("district") as string);
+    const area = ((formData.get("area") as string) ?? "").trim().toUpperCase();
+
+    if (!OUTWARD_CODE.test(district)) {
+      return {
+        success: false,
+        error: "Enter the first part of a postcode, e.g. SM4 or KT10.",
+      };
+    }
+    if (!area) {
+      return { success: false, error: "An area name is required." };
+    }
+    if (area.length > 100) {
+      return { success: false, error: "Area name must be 100 characters or fewer." };
+    }
+
+    const result = await withUserContext(user.id, user.role as RlsRole, async (tx) => {
+      const existing = await tx.postcodeArea.findUnique({ where: { district } });
+      if (existing && existing.id !== id) {
+        return {
+          success: false,
+          error: `${district} is already in the list (${existing.area}).`,
+        } as const;
+      }
+
+      const row = id
+        ? await tx.postcodeArea.update({ where: { id }, data: { district, area } })
+        : await tx.postcodeArea.create({ data: { district, area } });
+
+      await createAuditLog(tx, {
+        userId: user.id,
+        action: id
+          ? AUDIT_ACTIONS.SETTINGS_POSTCODE_AREA_UPDATE
+          : AUDIT_ACTIONS.SETTINGS_POSTCODE_AREA_CREATE,
+        entityType: AUDIT_ENTITY_TYPES.PostcodeArea,
+        entityId: row.id,
+        context: `${id ? "Updated" : "Added"} postcode area: ${district}-${area}`,
+        metadata: { district, area },
+      });
+
+      return { success: true } as const;
+    });
+
+    if (!result.success) return result;
+
+    revalidatePath("/settings");
+    return { success: true };
+  } catch (err) {
+    console.error("[upsertPostcodeAreaAction]", err);
+    return { success: false, error: "Failed to save postcode area." };
   }
 }
 

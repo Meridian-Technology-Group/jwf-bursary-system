@@ -293,9 +293,10 @@ async function seedPostcodeAreas(): Promise<void> {
   for (const row of postcodeAreas) {
     // `district` is unique, so a plain upsert is safe here — unlike the band
     // tables, whose natural key is (effectiveFrom, ceiling) and needs findFirst.
+    // `update: {}` — admins edit area names in Settings; a re-seed must not undo them.
     await prisma.postcodeArea.upsert({
       where: { district: row.district },
-      update: { area: row.area },
+      update: {},
       create: { district: row.district, area: row.area },
     });
   }
