@@ -26,6 +26,7 @@ import {
   getAllReasonCodes,
   getAllGapReasons,
   getAllCloseReasons,
+  getAllPostcodeAreas,
   getAllEmailTemplates,
   getNotionalCostConfigs,
   getFamilyCategoryMetas,
@@ -57,6 +58,7 @@ import { CouncilTaxForm } from "@/components/admin/settings/council-tax-form";
 import { ReasonCodeTable } from "@/components/admin/settings/reason-code-table";
 import { GapReasonTable } from "@/components/admin/settings/gap-reason-table";
 import { CloseReasonTable } from "@/components/admin/settings/close-reason-table";
+import { PostcodeAreaTable } from "@/components/admin/settings/postcode-area-table";
 import { EmailTemplateEditor } from "@/components/admin/settings/email-template-editor";
 import { NotionalCostTab } from "@/components/admin/settings/notional-cost-tab";
 import { BenchmarkBandsTab } from "@/components/admin/settings/benchmark-bands-tab";
@@ -107,6 +109,7 @@ export default async function SettingsPage() {
     lifestyleSqueezeBands,
     dashboardSamples,
     retentionItems,
+    postcodeAreas,
   ] = await withUserContext(user.id, user.role as RlsRole, (tx) =>
     Promise.all([
       getFamilyTypeConfigs(tx),
@@ -127,6 +130,7 @@ export default async function SettingsPage() {
       getLifestyleSqueezeBands(tx),
       getDashboardSamples(tx),
       retentionSchedule(tx, new Date()),
+      getAllPostcodeAreas(tx),
     ])
   );
 
@@ -142,7 +146,7 @@ export default async function SettingsPage() {
 
       {/* Tabs */}
       <Tabs defaultValue="family-types" className="space-y-6">
-        <TabsList className="grid w-full grid-cols-3 sm:grid-cols-10 h-auto gap-0 bg-slate-100 p-1 rounded-lg">
+        <TabsList className="flex w-full flex-wrap justify-start h-auto gap-1 bg-slate-100 p-1 rounded-lg">
           <TabsTrigger
             value="family-types"
             className="text-xs sm:text-sm rounded-md"
@@ -160,6 +164,12 @@ export default async function SettingsPage() {
             className="text-xs sm:text-sm rounded-md"
           >
             Council Tax
+          </TabsTrigger>
+          <TabsTrigger
+            value="postcode-areas"
+            className="text-xs sm:text-sm rounded-md"
+          >
+            Postcode Areas
           </TabsTrigger>
           <TabsTrigger
             value="notional-costs"
@@ -327,6 +337,17 @@ export default async function SettingsPage() {
               description="The default annual council tax figure used in living costs calculations (Band D, Croydon). Saving creates a new versioned record."
             />
             <CouncilTaxForm current={councilTax} />
+          </div>
+        </TabsContent>
+
+        {/* ── Tab: Postcode Areas (CH-43 follow-up) ───────────────────────── */}
+        <TabsContent value="postcode-areas">
+          <div className="rounded-xl border border-slate-200 bg-white p-6">
+            <SectionHeader
+              title="Postcode Areas"
+              description="The area name shown beside the first part of the postcode on an assessment (e.g. SM4-MORDEN). A district not listed here shows as OTHER; adding it updates every assessment holding that district."
+            />
+            <PostcodeAreaTable areas={postcodeAreas} />
           </div>
         </TabsContent>
 
