@@ -1260,8 +1260,20 @@ export async function revokeInvitationAction(
       };
     }
 
+    // 1 Dec 2026: an unaccepted invitation can share its login with a newer,
+    // accepted one (re-invite after an email correction). Never delete a
+    // login that another invitation or an application still uses.
+    const authUserId = invitation.authUserId;
+    const loginInUse =
+      authUserId !== null &&
+      (await withAdminContext(async (tx) =>
+        (await tx.invitation.count({
+          where: { authUserId, id: { not: invitation.id } },
+        })) +
+        (await tx.application.count({ where: { leadApplicantId: authUserId } }))
+      )) > 0;
     const shouldDeleteAuthUser =
-      invitation.authUserId !== null && invitation.acceptedAt === null;
+      authUserId !== null && invitation.acceptedAt === null && !loginInUse;
 
     await withAdminContext(async (tx) => {
       await tx.invitation.update({

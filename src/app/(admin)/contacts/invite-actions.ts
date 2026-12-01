@@ -20,12 +20,13 @@
 
 import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { Prisma, RoundStatus } from "@prisma/client";
+import { InvitationStatus, Prisma, RoundStatus } from "@prisma/client";
 import { requireRole, Role } from "@/lib/auth/roles";
 import { withAdminContext } from "@/lib/db/prisma";
 import { createSupabaseAdminClient } from "@/lib/auth/supabase-admin";
 import {
   ensureApplicantLogin,
+  moveUnusedLoginToEmail,
   provisionApplicantAuthUser,
 } from "@/lib/auth/provision-applicant";
 import { createProfile } from "@/lib/auth/create-profile";
@@ -247,6 +248,7 @@ export async function sendInvitationFromContactAction(
   //    creating fresh only for a genuinely new email.
   let authUserId: string;
   let createdAuthUser = false;
+  let loginMovedFrom: string | null = null;
   if (contact.profileId) {
     // 11 Nov 2026: a failed-send rollback can delete the login while this
     // binding survives — restore it under the same id before reusing it.
@@ -256,6 +258,10 @@ export async function sendInvitationFromContactAction(
       return { success: false, error: login.error };
     }
     authUserId = contact.profileId;
+    // 1 Dec 2026: the contact's email was corrected since the login was bound.
+    const moved = await moveUnusedLoginToEmail(supabase, authUserId, contact.id, contact.email);
+    if (!moved.ok) return { success: false, error: moved.error };
+    loginMovedFrom = moved.movedFrom;
   } else {
     const provisioned = await provisionApplicantAuthUser(supabase, contact.email);
     if (!provisioned.ok) {
@@ -318,6 +324,15 @@ export async function sendInvitationFromContactAction(
         });
       }
 
+      // The link sent to the old address opens the same login: it must not
+      // be able to set its password any more.
+      if (loginMovedFrom) {
+        await tx.invitation.updateMany({
+          where: { contactId: contact.id, status: InvitationStatus.PENDING },
+          data: { status: InvitationStatus.EXPIRED },
+        });
+      }
+
       const inv = await createInvitation(tx, {
         email: contact.email,
         firstName: contact.firstName ?? undefined,
@@ -353,6 +368,7 @@ export async function sendInvitationFromContactAction(
           school: contact.school,
           entryYear: contact.entryYear,
           authUserId,
+          ...(loginMovedFrom ? { loginMovedFrom } : {}),
           submitBy: submitBy?.toISOString() ?? null,
         },
       });
