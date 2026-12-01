@@ -155,6 +155,79 @@ export async function ensureApplicantLogin(
   return { ok: true, recreated: true };
 }
 
+export type MoveLoginResult =
+  | { ok: true; movedFrom: string | null }
+  | { ok: false; error: string };
+
+/**
+ * 1 Dec 2026 — the contact's email was corrected after its first invite, but
+ * the login bound on that invite kept the old address. The parent set a
+ * password through the new link, then could not sign in with the corrected
+ * address, and a password reset to it found no login.
+ *
+ * Moves an UNUSED login to the contact's email. A login that has signed in,
+ * accepted an invitation, or is shared with another child's contact is
+ * refused: moving it would change how the parent signs in everywhere.
+ * `movedFrom` is the old address when the login moved, else null.
+ */
+export async function moveUnusedLoginToEmail(
+  supabase: SupabaseClient,
+  authUserId: string,
+  contactId: string,
+  email: string
+): Promise<MoveLoginResult> {
+  const cleanEmail = email.trim();
+  const { data, error } = await supabase.auth.admin.getUserById(authUserId);
+  if (error || !data?.user) {
+    return { ok: false, error: error?.message ?? "Could not check the parent's login." };
+  }
+  const oldEmail = data.user.email ?? "";
+  if (oldEmail.toLowerCase() === cleanEmail.toLowerCase()) {
+    return { ok: true, movedFrom: null };
+  }
+
+  const usage = await withAdminContext(async (tx) => ({
+    accepted: await tx.invitation.count({
+      where: { authUserId, status: "ACCEPTED" },
+    }),
+    otherContacts: await tx.contact.count({
+      where: { profileId: authUserId, id: { not: contactId } },
+    }),
+    emailTaken: await tx.profile.findFirst({
+      where: {
+        email: { equals: cleanEmail, mode: "insensitive" },
+        id: { not: authUserId },
+      },
+      select: { id: true },
+    }),
+  }));
+
+  if (data.user.last_sign_in_at || usage.accepted > 0 || usage.otherContacts > 0) {
+    return {
+      ok: false,
+      error: `This parent's login uses ${oldEmail} and is already in use, so it cannot move to ${cleanEmail}. Please contact support to change the login's email.`,
+    };
+  }
+  if (usage.emailTaken) {
+    return {
+      ok: false,
+      error: `${cleanEmail} already belongs to another parent's login. Please contact support.`,
+    };
+  }
+
+  const { error: updateError } = await supabase.auth.admin.updateUserById(authUserId, {
+    email: cleanEmail,
+    email_confirm: true,
+  });
+  if (updateError) {
+    return { ok: false, error: updateError.message ?? "Failed to update the parent's login." };
+  }
+  await withAdminContext((tx) =>
+    tx.profile.update({ where: { id: authUserId }, data: { email: cleanEmail } })
+  );
+  return { ok: true, movedFrom: oldEmail };
+}
+
 function cryptoRandomPassword(): string {
   // node:crypto is available in every server context this runs in.
   // eslint-disable-next-line @typescript-eslint/no-require-imports

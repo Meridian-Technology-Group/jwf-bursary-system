@@ -36,6 +36,7 @@ const ensureLoginMock = vi.fn();
 vi.mock("@/lib/auth/provision-applicant", () => ({
   provisionApplicantAuthUser: (...args: unknown[]) => provisionMock(...args),
   ensureApplicantLogin: (...args: unknown[]) => ensureLoginMock(...args),
+  moveUnusedLoginToEmail: async () => ({ ok: true, movedFrom: null }),
 }));
 
 const createProfileMock = vi.fn(async (_tx: unknown, _input: unknown) => ({ success: true }));
